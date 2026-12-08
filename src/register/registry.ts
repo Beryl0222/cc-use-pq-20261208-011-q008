@@ -34,6 +34,7 @@ export interface Permission {
   area: string;
   start: string;
   end: string;
+  columns?: string[];
 }
 
 export interface Source {
@@ -58,6 +59,10 @@ export function inWindow(timestamp: string, window: {start: string; end: string}
 
 export function isStage(value: string): value is Stage {
   return (STAGES as readonly string[]).includes(value);
+}
+
+export function isRole(value: unknown): value is Role {
+  return typeof value === "string" && ROLES.includes(value);
 }
 
 type Data = Record<string, unknown>;
@@ -147,6 +152,11 @@ export class Registry {
         area: id(row.area, "许可作业段"),
         ...timeWindow(row, "许可"),
       };
+      if (row.columns !== undefined) {
+        const columns = ids(row.columns, "许可列");
+        if (!columns.length) throw new Error("许可列至少需要一列");
+        permission.columns = columns;
+      }
       if (!areas.has(permission.area)) throw new Error("许可作业段未登记");
       const key = this.permissionKey(permission.actor, permission.role, permission.area);
       const windows = this.permissions.get(key) ?? [];
@@ -191,6 +201,14 @@ export class Registry {
   permits(actor: string, role: Role, area: string, timestamp: string): boolean {
     const windows = this.permissions.get(this.permissionKey(actor, role, area)) ?? [];
     return windows.some(window => inWindow(timestamp, window));
+  }
+
+  columnGrant(actor: string, role: Role, area: string, timestamp: string): string[] | "all" | undefined {
+    const windows = this.permissions.get(this.permissionKey(actor, role, area)) ?? [];
+    const matching = windows.filter(window => inWindow(timestamp, window));
+    if (!matching.length) return undefined;
+    if (matching.some(window => window.columns === undefined)) return "all";
+    return [...new Set(matching.flatMap(window => window.columns ?? []))];
   }
 
   private ticketKey(shift: string, ticket: string): string {

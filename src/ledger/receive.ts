@@ -7,6 +7,7 @@ import type { Registry, Source } from "../register/registry.js";
 import { CsvParser } from "../tabular/csv.js";
 import type { CsvEvent } from "../tabular/csv.js";
 import { Documents, syncDirectory } from "./documents.js";
+import { Deliveries } from "./deliveries.js";
 import { LIMITS, RequestError } from "./contracts.js";
 import type { ImportResult, IndexedRow, IntakeLimits, Manifest } from "./contracts.js";
 
@@ -93,6 +94,7 @@ class DocumentIntake {
 
 export class Ledger {
   readonly documents: Documents;
+  readonly deliveries: Deliveries;
 
   constructor(
     readonly registry: Registry,
@@ -100,10 +102,12 @@ export class Ledger {
     readonly limits: IntakeLimits = LIMITS,
   ) {
     this.documents = new Documents(root, registry.fingerprint, limits.catalogSize);
+    this.deliveries = new Deliveries(root, registry.fingerprint);
   }
 
   async initialize(): Promise<void> {
     await this.documents.open();
+    await this.deliveries.open();
   }
 
   async ingest(sourceId: string, input: AsyncIterable<Uint8Array>): Promise<ImportResult> {

@@ -34,6 +34,11 @@ async function upload(source: string, data: Buffer, width: number) {
 }
 
 const get = (path: string) => fetch("http://127.0.0.1:"+port+path);
+const postJson = (path: string, body: unknown) => fetch("http://127.0.0.1:"+port+path, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
 try {
   assert.equal((await (await get("/health")).json()).ready,true);
   const field = await readFile("fixtures/field.csv");
@@ -62,7 +67,51 @@ try {
   const after = await (await get("/shifts/day")).json();
   assert.deepEqual(after.complete,good.complete);
   assert.ok(after.quarantined.some((r:{digest:string})=>r.digest===broken.body.manifest.digest));
-  console.log("交班结果、独立收件、出处回读、分块一致性和损坏件隔离已通过");
+
+  const claimBody = {actor:"ren",role:"reviewer",at:"2026-11-30T09:00:00.000Z",
+    columns:["evidence","observed_at","note"]};
+  const claimed = await postJson("/shifts/day/deliveries",claimBody);
+  assert.equal(claimed.status,201);
+  const claimResult = await claimed.json();
+  assert.equal(claimResult.replay,false);
+  assert.equal(claimResult.delivery.excerpts,5);
+  assert.equal(claimResult.newlyDelivered,5);
+  const deliveryId = claimResult.delivery.id;
+  const replayed = await postJson("/shifts/day/deliveries",claimBody);
+  assert.equal(replayed.status,200);
+  assert.equal((await replayed.json()).delivery.id,deliveryId);
+  const access = "actor=ren&role=reviewer&at=2026-11-30T09:00:00.000Z";
+  const listing = await (await get(`/deliveries/${deliveryId}/excerpts?${access}`)).json();
+  assert.equal(listing.entries.length,6);
+  const lift = listing.entries.find((e:any)=>e.kind==="excerpt"&&e.original.source==="field"&&e.original.index===2);
+  const piece = Buffer.from(await (await get(
+    `/deliveries/${deliveryId}/raw/${lift.index}?${access}&start=${lift.span.start}&end=${lift.span.end}`
+  )).arrayBuffer());
+  assert.equal(piece.toString(),
+    'E17-L,2026-11-30T08:01:00.000Z,"构件「甲」, 编号复核\r\n备注含 ""双引号"" 和 🧾"\r\n');
+  const mismatch = await get(
+    `/deliveries/${deliveryId}/raw/${lift.index}?${access}&start=${lift.span.start}&end=${lift.span.end-1}`);
+  assert.equal(mismatch.status,409);
+  const denied = await get(
+    `/deliveries/${deliveryId}/excerpts?actor=lin&role=recorder&at=2026-12-01T12:00:00.000Z`);
+  assert.equal(denied.status,403);
+  assert.equal((await denied.json()).code,"delivery_denied");
+  const traced = await get(
+    `/deliveries/${deliveryId}/excerpts?actor=qiao&role=inspector&at=2026-12-01T12:00:00.000Z`);
+  assert.equal(traced.status,200);
+  const provenance = (await traced.json()).entries.find((e:any)=>e.kind==="excerpt").original;
+  const origin = Buffer.from(await (await get(
+    `/imports/${provenance.source}/${provenance.digest}/raw/${provenance.index}`+
+    `?start=${provenance.span.start}&end=${provenance.span.end}`)).arrayBuffer());
+  assert.ok(origin.toString().startsWith("E17-A,"));
+  const checked = await (await get(`/deliveries/${deliveryId}/verify?${access}`)).json();
+  assert.equal(checked.verified,true);
+  const tooWide = await postJson("/shifts/day/deliveries",{...claimBody,columns:["evidence","actor"]});
+  assert.equal(tooWide.status,403);
+  assert.equal((await tooWide.json()).code,"column_scope");
+  const myClaims = await (await get(`/shifts/day/deliveries?${access}`)).json();
+  assert.equal(myClaims.claims.length,1);
+  console.log("交班结果、独立收件、出处回读、分块一致性、损坏件隔离和授权交付已通过");
 } finally {
   service.close();
   await once(service,"close");

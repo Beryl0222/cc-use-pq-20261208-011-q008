@@ -7,6 +7,7 @@ import { readRegistry } from "../src/register/registry.js";
 import { LIMITS } from "../src/ledger/contracts.js";
 import type { IntakeLimits } from "../src/ledger/contracts.js";
 import { Ledger } from "../src/ledger/receive.js";
+import { CsvParser } from "../src/tabular/csv.js";
 
 export const STAGES = ["lift", "observe", "align", "weld"] as const;
 const ACTORS = ["lin", "meng", "qiao", "ren"] as const;
@@ -64,6 +65,15 @@ export async function* chunks(data: Buffer, cuts: number[] = []): AsyncIterableI
 
 export function everyByte(bytes: Buffer): number[] {
   return Array.from({ length: Math.max(0, bytes.length - 1) }, (_, index) => index + 1);
+}
+
+export function parseOne(bytes: Buffer): string[] {
+  const parser = new CsvParser();
+  const events = [...parser.push(bytes)];
+  if (events.length !== 1 || events[0]!.kind !== "record" || parser.finish() !== undefined) {
+    throw new Error("材料不是单条记录");
+  }
+  return events[0]!.fields;
 }
 
 export async function temporary(t: TestContext): Promise<string> {

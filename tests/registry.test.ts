@@ -98,8 +98,26 @@ test("登记非法关系在服务打开前报错，接续许可不视为重叠",
   assert.equal(matchesHeader([...HEADER, ""]), false);
 });
 
-test("登记文件的编码与字节边界独立验证", async t => {
-  const path = join(await temporary(t), "registry.json");
+test("许可可限定交付列，空列或重复列登记被拒绝", async () => {
+  const value = await input();
+  const registry = new Registry(value);
+  assert.deepEqual(
+    registry.columnGrant("ren", "reviewer", "yard", "2026-11-30T09:00:00.000Z"),
+    ["evidence", "shift", "ticket", "stage", "observed_at", "finding", "note"]);
+  assert.equal(registry.columnGrant("qiao", "inspector", "yard", "2026-11-30T09:00:00.000Z"), "all");
+  assert.equal(registry.columnGrant("lin", "recorder", "yard", "2026-12-01T12:00:00.000Z"), undefined);
+  assert.equal(registry.columnGrant("qiao", "inspector", "yard", "2026-12-01T12:00:00.000Z"), "all");
+  assert.equal(registry.columnGrant("ren", "recorder", "yard", "2026-11-30T09:00:00.000Z"), undefined);
+  const base = await input();
+  const duplicate = { ...base.permissions[0], columns: ["note", "note"] };
+  assert.throws(() => new Registry({ ...base, permissions: [duplicate] }), /重复项/);
+  const empty = { ...base.permissions[0], columns: [] };
+  assert.throws(() => new Registry({ ...base, permissions: [empty] }), /许可列/);
+  const badShape = { ...base.permissions[0], columns: ["含空格 列"] };
+  assert.throws(() => new Registry({ ...base, permissions: [badShape] }), /编号无效/);
+});
+
+test("登记文件的编码与字节边界独立验证", async t => {  const path = join(await temporary(t), "registry.json");
   await writeFile(path, Buffer.from([0xc0, 0x80]));
   await assert.rejects(readRegistry(path), /encoded data/);
   await writeFile(path, Buffer.alloc(1024 * 1024 + 1, 0x20));
